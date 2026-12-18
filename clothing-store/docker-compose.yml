@@ -1,0 +1,59 @@
+name: clothing-store
+
+services:
+  frontend:
+    build:
+      context: ./client
+    image: clothing-store-frontend:latest
+    container_name: clothing-store-frontend
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - clothing-store-network
+
+  backend:
+    build:
+      context: ./server
+    image: clothing-store-backend:latest
+    container_name: clothing-store-backend
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      MONGO_URI: mongodb://db:27017/clothingstore
+      CLIENT_URL: http://localhost:3000
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:5000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - clothing-store-network
+
+  db:
+    image: mongo:8.0
+    container_name: clothing-store-db
+    volumes:
+      - clothing-store-db-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - clothing-store-network
+
+networks:
+  clothing-store-network:
+    driver: bridge
+
+volumes:
+  clothing-store-db-data:

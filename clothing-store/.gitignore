@@ -22,3 +22,26 @@ yarn-error.log*
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Additional environment files
+.env.*
+!.env.example
+
+# Additional logs
+*.log
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+!terraform.tfvars.example
+*.tfplan
+crash.log
+crash.*.log
+
+# Credentials and private keys
+*.pem
+*.key
+.aws/
