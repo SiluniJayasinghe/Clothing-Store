@@ -276,18 +276,6 @@ print(digest)
                 }
             }
         }
-
-        stage('Approve Production Deployment') {
-            steps {
-                timeout(time: 10, unit: 'MINUTES') {
-                    input(
-                        message: "Deploy Build #${env.BUILD_NUMBER} to AWS EC2?",
-                        ok: 'Deploy to Production'
-                    )
-                }
-            }
-        }
-
         stage('Deploy to AWS EC2') {
             steps {
                 sshagent(
@@ -318,6 +306,7 @@ print(digest)
         stage('Verify Public Production Website') {
             steps {
                 sh '''
+                    set +x
                     set -eu
 
                     curl --fail --silent --show-error \
