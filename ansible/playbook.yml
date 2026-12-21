@@ -1,0 +1,179 @@
+---
+- name: Prepare Clothing Store AWS server
+  hosts: webservers
+  become: true
+  gather_facts: true
+
+  vars:
+    swap_file: /swapfile
+    swap_size_mb: 2048
+    deployment_dir: /opt/clothing-store
+    docker_packages:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+
+  tasks:
+    # Phase 1: System preparation
+
+    - name: Verify supported operating system
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['distribution'] == "Ubuntu"
+          - ansible_facts['distribution_major_version'] == "24"
+          - ansible_facts['architecture'] == "x86_64"
+        fail_msg: This playbook requires Ubuntu 24.04 on x86_64.
+
+    - name: Update APT package cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install required system packages
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - gnupg
+          - python3-apt
+        state: present
+
+    # Phase 2: Swap memory configuration
+
+    - name: Check whether swap file exists
+      ansible.builtin.stat:
+        path: "{{ swap_file }}"
+      register: swap_file_status
+
+    - name: Create swap file
+      ansible.builtin.command:
+        cmd: "fallocate -l {{ swap_size_mb }}M {{ swap_file }}"
+        creates: "{{ swap_file }}"
+
+    - name: Secure swap file permissions
+      ansible.builtin.file:
+        path: "{{ swap_file }}"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Format new swap file
+      ansible.builtin.command:
+        cmd: "mkswap {{ swap_file }}"
+      when: not swap_file_status.stat.exists
+
+    - name: Check currently active swap
+      ansible.builtin.command:
+        cmd: swapon --show=NAME --noheadings
+      register: active_swap
+      changed_when: false
+
+    - name: Enable swap file
+      ansible.builtin.command:
+        cmd: "swapon {{ swap_file }}"
+      when: swap_file not in active_swap.stdout_lines
+
+    - name: Enable persistent swap after reboot
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^/swapfile\s+'
+        line: "{{ swap_file }} none swap sw 0 0"
+        state: present
+
+    # Phase 3: Docker repository configuration
+
+    - name: Create APT keyring directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Download official Docker GPG key
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Configure official Docker APT repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/docker.sources
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          Types: deb
+          URIs: https://download.docker.com/linux/ubuntu
+          Suites: {{ ansible_facts['distribution_release'] }}
+          Components: stable
+          Architectures: amd64
+          Signed-By: /etc/apt/keyrings/docker.asc
+      register: docker_repository
+
+    - name: Refresh APT cache after adding Docker repository
+      ansible.builtin.apt:
+        update_cache: true
+      when: docker_repository.changed
+
+    # Phase 4: Docker Engine and Compose installation
+
+    - name: Install Docker Engine and Docker Compose
+      ansible.builtin.apt:
+        name: "{{ docker_packages }}"
+        state: present
+
+    - name: Enable and start Docker service
+      ansible.builtin.systemd_service:
+        name: docker
+        enabled: true
+        state: started
+
+    # Phase 5: Application deployment preparation
+
+    - name: Create Clothing Store deployment directory
+      ansible.builtin.file:
+        path: "{{ deployment_dir }}"
+        state: directory
+        owner: ubuntu
+        group: ubuntu
+        mode: "0750"
+
+    # Phase 6: Verification
+
+    - name: Verify Docker version
+      ansible.builtin.command:
+        cmd: docker --version
+      register: docker_version
+      changed_when: false
+
+    - name: Verify Docker Compose version
+      ansible.builtin.command:
+        cmd: docker compose version
+      register: compose_version
+      changed_when: false
+
+    - name: Verify Docker daemon connectivity
+      ansible.builtin.command:
+        cmd: docker info --format '{% raw %}{{.ServerVersion}}{% endraw %}'
+      register: docker_server_version
+      changed_when: false
+
+    - name: Verify swap memory
+      ansible.builtin.command:
+        cmd: free -h
+      register: memory_status
+      changed_when: false
+
+    - name: Display server configuration results
+      ansible.builtin.debug:
+        msg:
+          - "{{ docker_version.stdout }}"
+          - "{{ compose_version.stdout }}"
+          - "Docker server: {{ docker_server_version.stdout }}"
+          - "{{ memory_status.stdout }}"
+          - "Deployment directory: {{ deployment_dir }}"

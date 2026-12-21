@@ -1,0 +1,15 @@
+# Actual local server inventory
+inventory.ini
+
+# Local secrets
+secrets.yml
+secrets.yaml
+.env
+.env.*
+
+# Ansible retry and log files
+*.retry
+*.log
+
+# Local collection installations
+collections/
