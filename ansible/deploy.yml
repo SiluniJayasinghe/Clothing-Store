@@ -1,0 +1,133 @@
+---
+- name: Prepare Clothing Store production deployment
+  hosts: webservers
+  become: true
+  gather_facts: false
+
+  vars:
+    deployment_dir: /opt/clothing-store
+    application_source: "{{ playbook_dir }}/../clothing-store"
+    production_env: "{{ deployment_dir }}/.env.production"
+
+  tasks:
+    # Phase 1: Prepare deployment directory
+
+    - name: Ensure deployment directory exists
+      ansible.builtin.file:
+        path: "{{ deployment_dir }}"
+        state: directory
+        owner: ubuntu
+        group: ubuntu
+        mode: "0750"
+
+    - name: Create MongoDB initialization directory
+      ansible.builtin.file:
+        path: "{{ deployment_dir }}/mongo-init"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Phase 2: Transfer deployment configuration
+
+    - name: Copy production Docker Compose file
+      ansible.builtin.copy:
+        src: "{{ application_source }}/docker-compose.prod.yml"
+        dest: "{{ deployment_dir }}/docker-compose.prod.yml"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Copy MongoDB initialization script
+      ansible.builtin.copy:
+        src: "{{ application_source }}/mongo-init/01-create-app-user.js"
+        dest: "{{ deployment_dir }}/mongo-init/01-create-app-user.js"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Copy production environment template
+      ansible.builtin.copy:
+        src: "{{ application_source }}/.env.production.example"
+        dest: "{{ deployment_dir }}/.env.production.example"
+        owner: root
+        group: root
+        mode: "0644"
+
+    # Phase 3: Generate production credentials
+
+    - name: Check whether production environment exists
+      ansible.builtin.stat:
+        path: "{{ production_env }}"
+      register: production_env_status
+
+    - name: Generate production environment securely
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+
+        target="{{ production_env }}"
+        template="{{ deployment_dir }}/.env.production.example"
+
+        root_password="$(openssl rand -hex 32)"
+        app_password="$(openssl rand -hex 32)"
+        jwt_secret="$(openssl rand -hex 64)"
+
+        temp_file="$(mktemp "{{ deployment_dir }}/.env.production.XXXXXX")"
+        trap 'rm -f "$temp_file"' EXIT
+
+        sed \
+          -e "s/^MONGO_ROOT_PASSWORD=.*/MONGO_ROOT_PASSWORD=$root_password/" \
+          -e "s/^MONGO_APP_PASSWORD=.*/MONGO_APP_PASSWORD=$app_password/" \
+          -e "s/^JWT_SECRET=.*/JWT_SECRET=$jwt_secret/" \
+          "$template" > "$temp_file"
+
+        mv "$temp_file" "$target"
+      args:
+        executable: /bin/bash
+        creates: "{{ production_env }}"
+      when: not production_env_status.stat.exists
+      no_log: true
+
+    - name: Secure production environment permissions
+      ansible.builtin.file:
+        path: "{{ production_env }}"
+        owner: root
+        group: root
+        mode: "0600"
+
+    # Phase 4: Validate deployment configuration
+
+    - name: Validate production Docker Compose configuration
+      ansible.builtin.command:
+        cmd: >-
+          docker compose
+          --env-file .env.production
+          -f docker-compose.prod.yml
+          config --quiet
+        chdir: "{{ deployment_dir }}"
+      changed_when: false
+      no_log: true
+
+    - name: Verify production environment file permissions
+      ansible.builtin.stat:
+        path: "{{ production_env }}"
+      register: final_env_status
+
+    - name: Confirm production environment is protected
+      ansible.builtin.assert:
+        that:
+          - final_env_status.stat.exists
+          - final_env_status.stat.isreg
+          - final_env_status.stat.mode == "0600"
+          - final_env_status.stat.pw_name == "root"
+        fail_msg: Production environment file is not properly protected.
+        success_msg: Production environment file is securely configured.
+
+    - name: Display deployment preparation status
+      ansible.builtin.debug:
+        msg:
+          - "Production deployment configuration transferred."
+          - "Production credentials configured securely."
+          - "Docker Compose configuration validated."
+          - "Application containers have not been started."

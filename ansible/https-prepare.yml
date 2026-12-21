@@ -1,0 +1,118 @@
+---
+- name: Prepare Clothing Store HTTPS infrastructure
+  hosts: webservers
+  become: true
+  gather_facts: false
+
+  vars:
+    acme_webroot: /var/www/letsencrypt
+
+  tasks:
+    # Phase 1: Install host Nginx
+
+    - name: Install Nginx
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create certificate validation directory
+      ansible.builtin.file:
+        path: "{{ acme_webroot }}/.well-known/acme-challenge"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Phase 2: Configure HTTP validation endpoint
+
+    - name: Copy Nginx certificate validation configuration
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/nginx-acme.conf"
+        dest: /etc/nginx/sites-available/clothing-store
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload Nginx
+
+    - name: Disable default Nginx website
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      notify: Reload Nginx
+
+    - name: Enable Clothing Store Nginx configuration
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/clothing-store
+        dest: /etc/nginx/sites-enabled/clothing-store
+        state: link
+      notify: Reload Nginx
+
+    - name: Validate Nginx configuration
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: Ensure Nginx is running and enabled
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: started
+        enabled: true
+
+    - name: Apply pending Nginx configuration changes
+      ansible.builtin.meta: flush_handlers
+
+    # Phase 3: Install Certbot using Snap
+
+    - name: Check whether Certbot Snap is installed
+      ansible.builtin.command: snap list certbot
+      register: certbot_snap_status
+      changed_when: false
+      failed_when: false
+
+    - name: Install Certbot Snap
+      ansible.builtin.command:
+        cmd: snap install --classic certbot
+      when: certbot_snap_status.rc != 0
+
+    - name: Create Certbot command symlink
+      ansible.builtin.file:
+        src: /snap/bin/certbot
+        dest: /usr/local/bin/certbot
+        state: link
+
+    - name: Check installed Certbot version
+      ansible.builtin.command: /snap/bin/certbot --version
+      register: certbot_version
+      changed_when: false
+
+    - name: Verify Certbot supports IP webroot certificates
+      ansible.builtin.assert:
+        that:
+          - >-
+            certbot_version.stdout.split()[-1]
+            is version('5.4.0', '>=')
+        fail_msg: Certbot 5.4 or later is required.
+        success_msg: Certbot version requirement satisfied.
+
+    # Phase 4: Verify local HTTP behaviour
+
+    - name: Verify public application access remains disabled
+      ansible.builtin.uri:
+        url: http://127.0.0.1/
+        status_code: 503
+
+    - name: Display HTTPS preparation status
+      ansible.builtin.debug:
+        msg:
+          - "Host Nginx installed and running."
+          - "{{ certbot_version.stdout }}"
+          - "Certificate validation directory prepared."
+          - "Normal HTTP website access remains disabled."
+          - "No TLS certificate has been requested."
+
+  handlers:
+    - name: Reload Nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: reloaded

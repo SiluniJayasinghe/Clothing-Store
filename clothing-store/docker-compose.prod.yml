@@ -1,0 +1,114 @@
+name: clothing-store-production
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  frontend:
+    image: ${FRONTEND_IMAGE:?FRONTEND_IMAGE must be set}
+    container_name: clothing-store-prod-frontend
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:3000:80"
+
+    depends_on:
+      backend:
+        condition: service_healthy
+
+    mem_limit: 128m
+
+    logging: *default-logging
+
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+    networks:
+      - clothing-store-prod-network
+
+  backend:
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE must be set}
+    container_name: clothing-store-prod-backend
+    restart: unless-stopped
+
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      MONGO_URI: "mongodb://${MONGO_APP_USERNAME:?MONGO_APP_USERNAME must be set}:${MONGO_APP_PASSWORD:?MONGO_APP_PASSWORD must be set}@db:27017/clothingstore?authSource=clothingstore"
+      CLIENT_URL: ${CLIENT_URL:?CLIENT_URL must be set}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      NODE_OPTIONS: "--max-old-space-size=256"
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+    mem_limit: 384m
+
+    logging: *default-logging
+
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:5000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+    networks:
+      - clothing-store-prod-network
+
+  db:
+    image: mongo:8.0
+    container_name: clothing-store-prod-db
+    restart: unless-stopped
+
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
+
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?MONGO_ROOT_USERNAME must be set}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set}
+      MONGO_INITDB_DATABASE: clothingstore
+      MONGO_APP_USERNAME: ${MONGO_APP_USERNAME:?MONGO_APP_USERNAME must be set}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?MONGO_APP_PASSWORD must be set}
+
+    volumes:
+      - clothing-store-prod-db-data:/data/db
+      - ./mongo-init/01-create-app-user.js:/docker-entrypoint-initdb.d/01-create-app-user.js:ro
+
+    mem_limit: 768m
+
+    logging: *default-logging
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet
+          --host db
+          --username "$$MONGO_APP_USERNAME"
+          --password "$$MONGO_APP_PASSWORD"
+          --authenticationDatabase clothingstore
+          clothingstore
+          --eval "db.runCommand({ ping: 1 }).ok"
+          | grep -qx 1
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+    networks:
+      - clothing-store-prod-network
+
+networks:
+  clothing-store-prod-network:
+    driver: bridge
+
+volumes:
+  clothing-store-prod-db-data:

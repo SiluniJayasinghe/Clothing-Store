@@ -1,0 +1,196 @@
+---
+- name: Enable Clothing Store public HTTPS
+  hosts: webservers
+  become: true
+  gather_facts: false
+
+  vars:
+    deployment_dir: /opt/clothing-store
+    production_url: "https://13.233.214.136"
+
+    certificate_dir: /etc/letsencrypt/live/clothing-store-production
+
+    production_env: "{{ deployment_dir }}/.env.production"
+
+  tasks:
+    # Phase 1: Verify prerequisites
+
+    - name: Check production certificate
+      ansible.builtin.stat:
+        path: "{{ certificate_dir }}/fullchain.pem"
+        follow: true
+      register: production_certificate
+
+    - name: Check production private key
+      ansible.builtin.stat:
+        path: "{{ certificate_dir }}/privkey.pem"
+        follow: true
+      register: production_private_key
+      no_log: true
+
+    - name: Verify certificate files exist
+      ansible.builtin.assert:
+        that:
+          - production_certificate.stat.exists
+          - production_private_key.stat.exists
+        fail_msg: Production TLS certificate files are missing.
+
+    - name: Verify production certificate trust and IP
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - verify
+          - -CAfile
+          - /etc/ssl/certs/ca-certificates.crt
+          - -untrusted
+          - "{{ certificate_dir }}/chain.pem"
+          - -verify_ip
+          - "13.233.214.136"
+          - "{{ certificate_dir }}/cert.pem"
+      changed_when: false
+
+    # Phase 2: Update application configuration
+
+    - name: Update backend allowed frontend URL
+      ansible.builtin.lineinfile:
+        path: "{{ production_env }}"
+        regexp: '^CLIENT_URL='
+        line: "CLIENT_URL={{ production_url }}"
+        owner: root
+        group: root
+        mode: "0600"
+      register: client_url_update
+      no_log: true
+
+    - name: Validate production Docker Compose configuration
+      ansible.builtin.command:
+        cmd: >-
+          docker compose
+          --env-file .env.production
+          -f docker-compose.prod.yml
+          config --quiet
+        chdir: "{{ deployment_dir }}"
+      changed_when: false
+      no_log: true
+
+    - name: Apply updated backend environment
+      ansible.builtin.command:
+        cmd: >-
+          docker compose
+          --env-file .env.production
+          -f docker-compose.prod.yml
+          up -d --no-deps --pull never
+          --wait --wait-timeout 180 backend
+        chdir: "{{ deployment_dir }}"
+      when: client_url_update.changed
+
+    - name: Restart frontend after backend update
+      ansible.builtin.command:
+        cmd: >-
+          docker compose
+          --env-file .env.production
+          -f docker-compose.prod.yml
+          restart frontend
+        chdir: "{{ deployment_dir }}"
+      when: client_url_update.changed
+
+    - name: Ensure application containers are healthy
+      ansible.builtin.command:
+        cmd: >-
+          docker compose
+          --env-file .env.production
+          -f docker-compose.prod.yml
+          up -d --pull never
+          --wait --wait-timeout 180
+        chdir: "{{ deployment_dir }}"
+      changed_when: false
+
+    - name: Verify internal frontend availability
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/
+        status_code: 200
+
+    - name: Verify internal products API
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/products
+        status_code: 200
+
+    # Phase 3: Configure HTTPS
+
+    - name: Install final Nginx HTTPS configuration
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/nginx-https.conf"
+        dest: /etc/nginx/sites-available/clothing-store
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+      notify: Reload Nginx
+
+    - name: Validate final Nginx configuration
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: Apply final HTTPS configuration
+      ansible.builtin.meta: flush_handlers
+
+    # Phase 4: Configure certificate renewal hook
+
+    - name: Ensure renewal deploy hook directory exists
+      ansible.builtin.file:
+        path: /etc/letsencrypt/renewal-hooks/deploy
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install Nginx certificate renewal hook
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/reload-nginx-after-renewal.sh"
+        dest: /etc/letsencrypt/renewal-hooks/deploy/50-clothing-store-nginx
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Validate renewal hook shell syntax
+      ansible.builtin.command:
+        cmd: >-
+          /bin/sh -n
+          /etc/letsencrypt/renewal-hooks/deploy/50-clothing-store-nginx
+      changed_when: false
+
+    - name: Ensure Certbot renewal timer is active
+      ansible.builtin.systemd_service:
+        name: snap.certbot.renew.timer
+        state: started
+        enabled: true
+
+    # Phase 5: Verify HTTP redirection
+
+    - name: Verify HTTP redirects to HTTPS
+      ansible.builtin.uri:
+        url: http://127.0.0.1/
+        follow_redirects: none
+        status_code: 301
+      register: http_redirect
+
+    - name: Verify HTTPS redirect destination
+      ansible.builtin.assert:
+        that:
+          - http_redirect.location == production_url + "/"
+
+    - name: Display HTTPS deployment status
+      ansible.builtin.debug:
+        msg:
+          - "Public website URL: {{ production_url }}"
+          - "Production TLS certificate configured."
+          - "HTTP-to-HTTPS redirection configured."
+          - "Backend CLIENT_URL updated."
+          - "Certificate renewal hook installed."
+          - "Certbot renewal timer enabled."
+
+  handlers:
+    - name: Reload Nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: reloaded
