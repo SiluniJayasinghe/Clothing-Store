@@ -1,0 +1,56 @@
+
+---
+- name: Configure Clothing Store deployment automation
+  hosts: webservers
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Verify protected production deployment directory
+      ansible.builtin.stat:
+        path: /opt/clothing-store
+      register: deployment_directory
+
+    - name: Confirm production directory permissions
+      ansible.builtin.assert:
+        that:
+          - deployment_directory.stat.exists
+          - deployment_directory.stat.isdir
+          - deployment_directory.stat.pw_name == 'root'
+          - deployment_directory.stat.gr_name == 'root'
+          - deployment_directory.stat.mode == '0750'
+        fail_msg: Production deployment directory is not protected correctly.
+
+    - name: Install server-side deployment script
+      ansible.builtin.copy:
+        src: files/clothing-store-deploy.sh
+        dest: /usr/local/sbin/clothing-store-deploy
+        owner: root
+        group: root
+        mode: "0750"
+        validate: /bin/bash -n %s
+
+    - name: Verify installed deployment script
+      ansible.builtin.stat:
+        path: /usr/local/sbin/clothing-store-deploy
+      register: deployment_script
+
+    - name: Confirm deployment script permissions
+      ansible.builtin.assert:
+        that:
+          - deployment_script.stat.exists
+          - deployment_script.stat.isreg
+          - deployment_script.stat.pw_name == 'root'
+          - deployment_script.stat.gr_name == 'root'
+          - deployment_script.stat.mode == '0750'
+        fail_msg: Deployment script permissions are incorrect.
+
+    - name: Display deployment automation configuration
+      ansible.builtin.debug:
+        msg:
+          - "Server-side deployment script installed."
+          - "Script ownership: root:root."
+          - "Script permissions: 0750."
+          - "Preflight check mode is available."
+          - "No Jenkins sudo permissions have been granted."
+          - "Production application containers remain unchanged."

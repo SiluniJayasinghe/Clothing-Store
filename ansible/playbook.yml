@@ -139,8 +139,8 @@
       ansible.builtin.file:
         path: "{{ deployment_dir }}"
         state: directory
-        owner: ubuntu
-        group: ubuntu
+        owner: root
+        group: root
         mode: "0750"
 
     # Phase 6: Verification

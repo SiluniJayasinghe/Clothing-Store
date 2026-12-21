@@ -1,0 +1,3 @@
+Defaults:clothing-deploy env_reset
+Defaults:clothing-deploy secure_path="/usr/sbin:/usr/bin:/sbin:/bin"
+clothing-deploy ALL=(root) NOPASSWD: NOSETENV: /usr/local/sbin/clothing-store-deploy ^--deploy silunij/clothing-store-frontend\:build-[1-9][0-9]*@sha256\:[a-f0-9]{64} silunij/clothing-store-backend\:build-[1-9][0-9]*@sha256\:[a-f0-9]{64}$

@@ -1,0 +1,105 @@
+
+---
+- name: Configure restricted Jenkins deployment access
+  hosts: webservers
+  become: true
+  gather_facts: false
+
+  vars:
+    deployment_user: clothing-deploy
+    deployment_home: /home/clothing-deploy
+    jenkins_public_key: "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'HOME') + '/.ssh/clothing-store-jenkins.pub') | trim }}"
+
+  tasks:
+    # Phase 1: Protect production configuration
+
+    - name: Protect production deployment directory
+      ansible.builtin.file:
+        path: /opt/clothing-store
+        state: directory
+        owner: root
+        group: root
+        mode: "0750"
+
+    # Phase 2: Create dedicated deployment account
+
+    - name: Create restricted deployment account
+      ansible.builtin.user:
+        name: "{{ deployment_user }}"
+        home: "{{ deployment_home }}"
+        shell: /bin/bash
+        create_home: true
+        password_lock: true
+        groups: ""
+        append: false
+        state: present
+
+    - name: Protect deployment account home directory
+      ansible.builtin.file:
+        path: "{{ deployment_home }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create protected SSH directory
+      ansible.builtin.file:
+        path: "{{ deployment_home }}/.ssh"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Phase 3: Install restricted SSH entry point
+
+    - name: Install Jenkins SSH command gate
+      ansible.builtin.copy:
+        src: files/jenkins-ssh-gate.sh
+        dest: /usr/local/bin/clothing-store-jenkins-gate
+        owner: root
+        group: root
+        mode: "0755"
+        validate: /bin/bash -n %s
+
+    - name: Verify Jenkins public key format
+      ansible.builtin.assert:
+        that:
+          - jenkins_public_key.startswith('ssh-ed25519 ')
+        fail_msg: Expected an ED25519 deployment public key.
+
+    - name: Install restricted Jenkins authorized key
+      ansible.builtin.copy:
+        content: |
+          restrict,command="/usr/local/bin/clothing-store-jenkins-gate" {{ jenkins_public_key }}
+        dest: "{{ deployment_home }}/.ssh/authorized_keys"
+        owner: root
+        group: root
+        mode: "0644"
+
+    # Phase 4: Verify account restrictions
+
+    - name: Check deployment account groups
+      ansible.builtin.command:
+        argv:
+          - id
+          - -Gn
+          - "{{ deployment_user }}"
+      register: deployment_groups
+      changed_when: false
+
+    - name: Confirm deployment account has no administrative groups
+      ansible.builtin.assert:
+        that:
+          - "'sudo' not in deployment_groups.stdout.split()"
+          - "'docker' not in deployment_groups.stdout.split()"
+          - "'adm' not in deployment_groups.stdout.split()"
+        fail_msg: Deployment account has unexpected privileges.
+
+    - name: Display deployment account configuration
+      ansible.builtin.debug:
+        msg:
+          - "Restricted deployment account configured."
+          - "Password authentication is locked."
+          - "Jenkins SSH public key installed."
+          - "Only the check command is currently permitted."
+          - "No sudo privileges have been granted by this playbook."

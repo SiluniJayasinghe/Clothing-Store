@@ -1,0 +1,82 @@
+---
+- name: Configure restricted Jenkins deployment authorization
+  hosts: webservers
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Verify existing deployment script
+      ansible.builtin.stat:
+        path: /usr/local/sbin/clothing-store-deploy
+      register: deployment_script
+
+    - name: Confirm deployment script is protected
+      ansible.builtin.assert:
+        that:
+          - deployment_script.stat.exists
+          - deployment_script.stat.isreg
+          - deployment_script.stat.pw_name == 'root'
+          - deployment_script.stat.gr_name == 'root'
+          - deployment_script.stat.mode == '0750'
+
+    - name: Verify deployment account groups
+      ansible.builtin.command:
+        argv:
+          - id
+          - -Gn
+          - clothing-deploy
+      register: deployment_groups
+      changed_when: false
+
+    - name: Confirm deployment account has no privileged group memberships
+      ansible.builtin.assert:
+        that:
+          - deployment_groups.stdout.split() == ['clothing-deploy']
+
+    - name: Install restricted Jenkins sudo authorization
+      ansible.builtin.copy:
+        src: files/clothing-store-deploy.sudoers
+        dest: /etc/sudoers.d/clothing-store-deploy
+        owner: root
+        group: root
+        mode: '0440'
+        validate: /usr/sbin/visudo -cf %s
+
+    - name: Validate complete sudo configuration
+      ansible.builtin.command:
+        argv:
+          - /usr/sbin/visudo
+          - -c
+      changed_when: false
+
+    - name: Install restricted Jenkins SSH command gate
+      ansible.builtin.copy:
+        src: files/jenkins-ssh-gate.sh
+        dest: /usr/local/bin/clothing-store-jenkins-gate
+        owner: root
+        group: root
+        mode: '0755'
+        validate: /bin/bash -n %s
+
+    - name: Inspect deployment user sudo permissions
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/sudo
+          - -l
+          - -U
+          - clothing-deploy
+      register: deployment_sudo_permissions
+      changed_when: false
+
+    - name: Display restricted sudo permissions
+      ansible.builtin.debug:
+        var: deployment_sudo_permissions.stdout_lines
+
+    - name: Display authorization configuration
+      ansible.builtin.debug:
+        msg:
+          - "Restricted Jenkins deployment authorization installed."
+          - "SSH command validation is enabled."
+          - "Only the approved deployment command is authorized."
+          - "No unrestricted sudo or Docker group access granted."
+          - "Production application containers remain unchanged."
