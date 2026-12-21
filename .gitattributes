@@ -1,0 +1,14 @@
+# Terraform configuration files
+terraform/*.tf text eol=lf
+terraform/*.tfvars text eol=lf
+terraform/*.tfvars.example text eol=lf
+terraform/*.hcl text eol=lf
+
+# Ansible configuration files
+ansible/** text eol=lf
+
+# Linux shell scripts
+*.sh text eol=lf
+
+# Production Docker Compose configuration
+clothing-store/docker-compose.prod.yml text eol=lf

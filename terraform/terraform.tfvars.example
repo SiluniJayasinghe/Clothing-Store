@@ -1,0 +1,20 @@
+aws_region  = "ap-south-1"
+aws_profile = "clothing-store"
+
+# Existing AWS networking resources
+vpc_id    = "vpc-xxxxxxxxxxxxxxxxx"
+subnet_id = "subnet-xxxxxxxxxxxxxxxxx"
+
+# Official Ubuntu Server 24.04 LTS AMI
+ami_id = "ami-xxxxxxxxxxxxxxxxx"
+
+# EC2 configuration
+instance_type    = "t3.small"
+root_volume_size = 20
+
+# SSH configuration
+public_key_path  = "~/.ssh/clothing-store-ec2.pub"
+ssh_allowed_cidr = "203.0.113.10/32"
+
+# Keep public website access disabled initially
+enable_public_web = false
